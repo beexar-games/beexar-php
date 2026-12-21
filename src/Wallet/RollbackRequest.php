@@ -21,6 +21,8 @@ final class RollbackRequest
         public readonly bool $finished,
         public readonly array $transactions,
         public readonly ?string $sessionId = null,
+        /** Echo of the launch request's session_payload; null when the launch sent none. */
+        public readonly ?string $sessionPayload = null,
     ) {
     }
 }

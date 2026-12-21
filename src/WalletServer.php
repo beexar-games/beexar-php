@@ -300,6 +300,7 @@ final class WalletServer
             self::requireCurrency($body),
             self::requireString($body, 'game_id'),
             self::optionalString($body, 'session_id'),
+            self::optionalString($body, 'session_payload'),
         );
     }
 
@@ -330,6 +331,7 @@ final class WalletServer
             (bool) ($body['finished'] ?? false),
             $transactions,
             self::optionalString($body, 'session_id'),
+            self::optionalString($body, 'session_payload'),
         );
     }
 
@@ -359,6 +361,7 @@ final class WalletServer
             (bool) ($body['finished'] ?? false),
             $transactions,
             self::optionalString($body, 'session_id'),
+            self::optionalString($body, 'session_payload'),
         );
     }
 
@@ -370,6 +373,7 @@ final class WalletServer
             self::requireCurrency($body),
             self::requireString($body, 'round_id'),
             self::optionalString($body, 'session_id'),
+            self::optionalString($body, 'session_payload'),
         );
     }
 

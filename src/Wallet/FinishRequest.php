@@ -12,6 +12,8 @@ final class FinishRequest
         public readonly string $currency,
         public readonly string $roundId,
         public readonly ?string $sessionId = null,
+        /** Echo of the launch request's session_payload; null when the launch sent none. */
+        public readonly ?string $sessionPayload = null,
     ) {
     }
 }

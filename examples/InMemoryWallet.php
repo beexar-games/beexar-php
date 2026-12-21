@@ -75,6 +75,8 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
     /** @var array<string, string> */
     private array $rounds = [];
 
+    private ?Money $openingBalance;
+
     private int $nextTx = 1;
     private int $nextRound = 1;
 
@@ -85,9 +87,14 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
      *     tombstones?: list<string>,
      *     freespins_issues?: array<string, array{account_id: string, currency: string, status: string, amount?: string, balance_after?: string}>
      * } $state
+     * @param string|null $openingBalance test hook for the example server: open an
+     *     account the first time a callback names it, in that callback's
+     *     currency, with this balance. Without it an unknown account is refused
+     *     with api_code 101, as a real wallet must.
      */
-    public function __construct(array $state = [])
+    public function __construct(array $state = [], ?string $openingBalance = null)
     {
+        $this->openingBalance = $openingBalance === null ? null : Money::parse($openingBalance);
         foreach ($state['accounts'] ?? [] as $id => $account) {
             $this->accounts[$id] = [
                 'currency' => $account['currency'],
@@ -134,12 +141,12 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
 
     public function balance(BalanceRequest $request, RequestContext $context): BalanceResult
     {
-        return new BalanceResult($this->account($request->accountId)['balance']);
+        return new BalanceResult($this->account($request->accountId, $request->currency)['balance']);
     }
 
     public function betWin(BetWinRequest $request, RequestContext $context): BetWinResult
     {
-        $account = $this->account($request->accountId);
+        $account = $this->account($request->accountId, $request->currency);
         $balanceBefore = $account['balance'];
 
         // Everything is computed against a working copy first. Nothing touches
@@ -205,7 +212,7 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
 
     public function rollback(RollbackRequest $request, RequestContext $context): RollbackResult
     {
-        $account = $this->account($request->accountId);
+        $account = $this->account($request->accountId, $request->currency);
         $running = $account['balance'];
         $replayed = null;
         $changed = false;
@@ -257,7 +264,7 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
     {
         // Nothing to settle: the round's money already moved through betWin.
         // Answering the current balance and staying idempotent is the whole job.
-        return new FinishResult($this->account($request->accountId)['balance']);
+        return new FinishResult($this->account($request->accountId, $request->currency)['balance']);
     }
 
     /**
@@ -312,7 +319,7 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
 
         // 3. Credit, and record the answer with the issue — one transaction in
         //    a real ledger, like everything else here. Zero is a valid result.
-        $balance = $this->account($issue['account_id'])['balance']->add($request->amount);
+        $balance = $this->account($issue['account_id'], $issue['currency'])['balance']->add($request->amount);
         $this->accounts[$issue['account_id']]['balance'] = $balance;
         $this->freespinsIssues[$request->issueId] = [
             'account_id' => $issue['account_id'],
@@ -326,8 +333,11 @@ final class InMemoryWallet implements WalletHandler, FreespinsFinishHandler
     }
 
     /** @return array{currency: string, balance: Money, bet_limited: bool} */
-    private function account(string $accountId): array
+    private function account(string $accountId, string $currency): array
     {
+        if (!isset($this->accounts[$accountId]) && $this->openingBalance !== null) {
+            $this->accounts[$accountId] = ['currency' => $currency, 'balance' => $this->openingBalance, 'bet_limited' => false];
+        }
         if (!isset($this->accounts[$accountId])) {
             throw WalletError::invalidPlayer(sprintf('unknown account %s', $accountId));
         }

@@ -87,7 +87,8 @@ $server->handleGlobals();   // no framework
 Then point the four callback URLs in the backoffice at
 `https://your-host/{balance,betwin,rollback,finish}` and run the
 [Integration Test Game](https://docs.beexar.com/guides/testing/) — 29 scenarios
-against your implementation.
+against your implementation, launched with `game: "integration-test"` while
+your casino is in test mode.
 
 A complete, correct wallet you can read in one sitting:
 [`examples/InMemoryWallet.php`](./examples/InMemoryWallet.php). A runnable
@@ -103,11 +104,40 @@ can ever match again.
 | Your setup | What to do |
 |---|---|
 | No framework | `$server->handleGlobals()` — reads `php://input` once |
-| Slim, Laravel, any PSR-15 | `new Beexar\Http\WalletMiddleware($server, $responseFactory)`, registered **before** any body-parsing middleware |
+| Slim, any PSR-15 | `new Beexar\Http\WalletMiddleware($server, $responseFactory)`, registered **before** any body-parsing middleware |
+| Laravel | a controller on the callback routes that calls `$server->dispatch()` — below |
 | Something else | read the body yourself and call `$server->dispatch($route, $rawBody, $signature)` |
 
 `WalletMiddleware` needs `psr/http-server-middleware` and `psr/http-factory`;
 the SDK itself pulls in neither.
+
+Laravel's middleware is not PSR-15, so there the callbacks go to a controller.
+`getContent()` is the body as received:
+
+```php
+use Beexar\WalletServer;
+use Illuminate\Http\Request;
+
+// routes/api.php, outside the CSRF-protected web group:
+// Route::post('/wallet/{callback}', BeexarWalletController::class)->where('callback', '.*');
+final class BeexarWalletController
+{
+    public function __construct(private readonly WalletServer $server) // bound in a service provider
+    {
+    }
+
+    public function __invoke(Request $request)
+    {
+        $out = $this->server->dispatch(
+            WalletServer::routeFromPath($request->getPathInfo()),
+            $request->getContent(),
+            $request->header('X-REQUEST-SIGN'),
+        );
+
+        return response($out['body'], $out['status'], $out['headers']);
+    }
+}
+```
 
 When a signature fails and the SDK can tell why, the `$onWarning` callback you
 pass to `WalletServer` receives the reason in plain words.
@@ -140,7 +170,8 @@ throw WalletError::invalidPlayer();                    // 400 / api_code 101
 Codes 100, 105 and 106 **must** carry the player's balance, so those
 constructors take it as a required argument — there is no way to build one
 without it. Anything else you throw becomes an opaque 500 and your message never
-leaves the process.
+leaves the process — except an `\InvalidArgumentException`, which the SDK
+re-throws as a programming error.
 
 ## The boundary
 
@@ -195,6 +226,7 @@ id and the amount won — zero included. Implement `Beexar\FreespinsFinishHandle
 on the same class as `WalletHandler`:
 
 ```php
+use Beexar\FreespinsFinishHandler;
 use Beexar\Wallet\{FreespinsFinishRequest, FreespinsFinishResult, RequestContext};
 
 final class Wallet implements WalletHandler, FreespinsFinishHandler

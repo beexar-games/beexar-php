@@ -122,6 +122,31 @@ final class WalletServerTest extends TestCase
         self::assertSame(200, $out['status'], $out['body']);
     }
 
+    public function testSessionPayloadReachesTheHandlerOnAllFourCallbacks(): void
+    {
+        $wallet = new PayloadStubWallet();
+        $server = new WalletServer($wallet, self::SECRET);
+        $sp = '"session_payload":"lobby=7;campaign=xmas"';
+        $bodies = [
+            '/balance' => '{"account_id":"p","currency":"EUR","game_id":"d",' . $sp . '}',
+            '/betwin' => '{"account_id":"p","currency":"EUR","game_id":"d","round_id":"r",'
+                . '"transactions":[{"id_provider":"t","type":"bet","amount":"1.00"}],' . $sp . '}',
+            '/rollback' => '{"account_id":"p","currency":"EUR","game_id":"d","round_id_provider":"r",'
+                . '"transactions":[{"id_provider":"rb","type":"rollback","original_id_provider":"t"}],' . $sp . '}',
+            '/finish' => '{"account_id":"p","currency":"EUR","round_id":"r",' . $sp . '}',
+        ];
+        foreach ($bodies as $route => $body) {
+            $out = $server->dispatch($route, $body, Signature::sign($body, self::SECRET));
+            self::assertSame(200, $out['status'], $route . ': ' . $out['body']);
+            self::assertSame('lobby=7;campaign=xmas', $wallet->seen[$route] ?? null, $route);
+        }
+
+        // A launch without one leaves it null.
+        $balance = '{"account_id":"p","currency":"EUR","game_id":"d"}';
+        self::assertSame(200, $server->dispatch('/balance', $balance, Signature::sign($balance, self::SECRET))['status']);
+        self::assertNull($wallet->seen['/balance']);
+    }
+
     public function testUnexpectedThrowLeaksNothing(): void
     {
         $server = new WalletServer(new StubWallet(new \RuntimeException('connection to ledger-db-7 refused')), self::SECRET);
@@ -267,6 +292,45 @@ final class StubWallet implements WalletHandler
 
     public function finish(FinishRequest $request, RequestContext $context): FinishResult
     {
+        return new FinishResult(Money::parse('100.00'));
+    }
+}
+
+/** Records the session_payload each callback handed it. */
+final class PayloadStubWallet implements WalletHandler
+{
+    /** @var array<string, ?string> */
+    public array $seen = [];
+
+    public function balance(BalanceRequest $request, RequestContext $context): BalanceResult
+    {
+        $this->seen['/balance'] = $request->sessionPayload;
+
+        return new BalanceResult(Money::parse('100.00'));
+    }
+
+    public function betWin(BetWinRequest $request, RequestContext $context): BetWinResult
+    {
+        $this->seen['/betwin'] = $request->sessionPayload;
+        $results = [];
+        foreach ($request->transactions as $t) {
+            $results[] = new BetWinTransactionResult($t->idProvider, 'own-1');
+        }
+
+        return new BetWinResult('own-round', Money::parse('90.00'), $results);
+    }
+
+    public function rollback(RollbackRequest $request, RequestContext $context): RollbackResult
+    {
+        $this->seen['/rollback'] = $request->sessionPayload;
+
+        return new RollbackResult(Money::parse('100.00'), 'own-round', []);
+    }
+
+    public function finish(FinishRequest $request, RequestContext $context): FinishResult
+    {
+        $this->seen['/finish'] = $request->sessionPayload;
+
         return new FinishResult(Money::parse('100.00'));
     }
 }
